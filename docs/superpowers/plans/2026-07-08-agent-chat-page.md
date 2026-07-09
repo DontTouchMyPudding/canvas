@@ -206,12 +206,8 @@ export interface Message {
   createdAt: string;
 }
 
-export interface CreateSessionResponse {
-  data: Session;
-}
-
 export interface SendMessageBody {
-  role: Role;
+  role: "user";
   content: string;
   attachments?: Attachment[];
 }
@@ -242,10 +238,9 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 - [ ] **Step 1: 创建 API 文件**
 
 ```ts
-import { get, post, remove } from "@/request/request";
+import { get, post, put, remove } from "@/request/request";
 import type {
   Attachment,
-  CreateSessionResponse,
   Message,
   SendMessageBody,
   Session,
@@ -253,38 +248,28 @@ import type {
 } from "@/types/chat";
 import RobustSSEClient from "@/request/RobustSSEClient";
 
-interface ListResponse<T> {
-  data: T[];
-}
-
-interface SingleResponse<T> {
-  data: T;
-}
-
 export const getSessions = () =>
-  get<ListResponse<Session>>("/chat/sessions").then((res) => res.data.data);
+  get<Session[]>("/chat/sessions").then((res) => res.data);
 
 export const createSession = () =>
-  post<CreateSessionResponse, Record<string, never>>("/chat/sessions", {}).then(
-    (res) => res.data.data,
+  post<Session, unknown>("/chat/sessions", {}).then((res) => res.data);
+
+export const updateSessionTitle = (sessionId: string, title: string) =>
+  put<Session, { title: string }>(`/chat/sessions/${sessionId}`, { title }).then(
+    (res) => res.data,
   );
 
 export const deleteSession = (sessionId: string) =>
   remove(`/chat/sessions/${sessionId}`);
 
 export const getMessages = (sessionId: string) =>
-  get<ListResponse<Message>>(`/chat/sessions/${sessionId}/messages`).then(
-    (res) => res.data.data,
-  );
+  get<Message[]>(`/chat/sessions/${sessionId}/messages`).then((res) => res.data);
 
-export const sendUserMessage = (
-  sessionId: string,
-  body: SendMessageBody,
-) =>
-  post<SingleResponse<Message>, SendMessageBody>(
+export const sendUserMessage = (sessionId: string, body: SendMessageBody) =>
+  post<Message, SendMessageBody>(
     `/chat/sessions/${sessionId}/messages`,
     body,
-  ).then((res) => res.data.data);
+  ).then((res) => res.data);
 
 export const uploadImage = (file: File) => {
   const formData = new FormData();
@@ -311,11 +296,12 @@ export const fetchChatBySSE = (
   onMessage: (chunk: string) => void,
   onDone?: () => void,
 ) => {
+  const token = localStorage.getItem("token") ?? "tourist";
   return new RobustSSEClient({
     url: "/deep-seek/chat/completions",
     headers: {
       "Content-Type": "application/json",
-      Authorization: "Bearer ",
+      Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({
       model: "deepseek-v4-pro",
@@ -326,10 +312,10 @@ export const fetchChatBySSE = (
       stream: true,
     }),
     onMessage: (line: Record<string, unknown>) => {
-      const choices = (line.choices ?? []) as Array<{
+      const choices = line.choices as Array<{
         delta?: { content?: string };
-      }>;
-      const text = choices[0]?.delta?.content ?? "";
+      }> | undefined;
+      const text = choices?.[0]?.delta?.content ?? "";
       if (text) onMessage(text);
     },
     onError: (err) => {
@@ -349,6 +335,38 @@ export const fetchChatBySSE = (
 ```bash
 git add src/api/chat.ts
 git commit -m "api: add chat REST and SSE wrappers
+
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 4.5: 更新 RobustSSEClient 的 onMessage 类型
+
+**Files:**
+- Modify: `src/request/RobustSSEClient.ts:10`
+
+- [ ] **Step 1: 将 onMessage 类型从 `Record<string, string>` 改为 `Record<string, unknown>`**
+
+```ts
+interface SSEOptions {
+  url: string;
+  method?: string;
+  body?: string;
+  maxRetry?: number;
+  retryDelay?: number;
+  headers?: Record<string, string>;
+  onMessage?: (data: Record<string, unknown>) => void;
+  onError?: (err: unknown) => void;
+  onStatusChange?: (status: ConnectionStatus) => void;
+}
+```
+
+- [ ] **Step 2: Commit**
+
+```bash
+git add src/request/RobustSSEClient.ts
+git commit -m "fix(sse): widen onMessage payload type to Record<string, unknown>
 
 Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ```
@@ -529,6 +547,7 @@ export const streamingMessageAtom = atom<Message | null>(null);
 export const connectionStatusAtom = atom<
   "idle" | "connecting" | "streaming"
 >("idle");
+export const chatErrorAtom = atom<string | null>(null);
 ```
 
 - [ ] **Step 2: Commit**
@@ -560,6 +579,8 @@ import {
 } from "@/api/chat";
 
 const SESSIONS_KEY = ["chat", "sessions"];
+
+export { SESSIONS_KEY };
 
 export const useSessions = () => {
   return useQuery({
@@ -619,26 +640,25 @@ export const useMessages = (sessionId: string | null) => {
 ```ts
 import { useAtom } from "jotai";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   fetchChatBySSE,
   sendUserMessage,
+  updateSessionTitle,
   uploadImage,
 } from "@/api/chat";
-import type { Attachment } from "@/types/chat";
+import type { Attachment, Session } from "@/types/chat";
 import {
   activeSessionIdAtom,
+  chatErrorAtom,
   connectionStatusAtom,
   inputAttachmentsAtom,
   inputTextAtom,
   streamingMessageAtom,
 } from "../atoms/chatAtoms";
-import {
-  buildCompletionMessages,
-  buildUserContent,
-  truncateTitle,
-} from "../utils/message";
+import { buildCompletionMessages, truncateTitle } from "../utils/message";
 import { MESSAGES_KEY } from "./useMessages";
+import { SESSIONS_KEY } from "./useSessions";
 
 export const useChat = () => {
   const queryClient = useQueryClient();
@@ -647,8 +667,18 @@ export const useChat = () => {
   const [, setInputAttachments] = useAtom(inputAttachmentsAtom);
   const [streamingMessage, setStreamingMessage] = useAtom(streamingMessageAtom);
   const [, setConnectionStatus] = useAtom(connectionStatusAtom);
+  const [error, setError] = useAtom(chatErrorAtom);
 
   const sseRef = useRef<ReturnType<typeof fetchChatBySSE> | null>(null);
+  const abortedRef = useRef(false);
+
+  // 页面卸载时关闭 SSE
+  useEffect(() => {
+    return () => {
+      sseRef.current?.close();
+      sseRef.current = null;
+    };
+  }, []);
 
   const sendMessage = useCallback(
     async (text: string, attachments: Attachment[]) => {
@@ -656,14 +686,19 @@ export const useChat = () => {
       if (!text.trim() && attachments.length === 0) return;
 
       setConnectionStatus("connecting");
+      setError(null);
+      abortedRef.current = false;
 
       try {
-        // 上传图片
+        const MAX_SIZE = 5 * 1024 * 1024;
         const uploadedAttachments = await Promise.all(
           attachments.map(async (att) => {
             if (att.url.startsWith("blob:")) {
               const response = await fetch(att.url);
               const blob = await response.blob();
+              if (blob.size > MAX_SIZE) {
+                throw new Error(`图片 ${att.name ?? ""} 超过 5MB 限制`);
+              }
               const file = new File([blob], att.name ?? "image.png", {
                 type: blob.type,
               });
@@ -675,14 +710,27 @@ export const useChat = () => {
           }),
         );
 
-        // 保存用户消息
         const userMessage = await sendUserMessage(activeSessionId, {
           role: "user",
           content: text,
           attachments: uploadedAttachments,
         });
 
-        // 乐观更新本地缓存
+        // 第一条用户消息自动生成会话标题
+        const currentSession = queryClient
+          .getQueryData<Session[]>(SESSIONS_KEY)
+          ?.find((s) => s.id === activeSessionId);
+        if (currentSession && (!currentSession.title || currentSession.title === "新会话")) {
+          const title = truncateTitle(text || "图片对话");
+          updateSessionTitle(activeSessionId, title);
+          queryClient.setQueryData(SESSIONS_KEY, (old: unknown) => {
+            const list = Array.isArray(old) ? old : [];
+            return list.map((s: Session) =>
+              s.id === activeSessionId ? { ...s, title } : s,
+            );
+          });
+        }
+
         queryClient.setQueryData(
           MESSAGES_KEY(activeSessionId),
           (old: unknown) => {
@@ -691,18 +739,14 @@ export const useChat = () => {
           },
         );
 
-        // 清空输入
         setInputText("");
         setInputAttachments([]);
 
-        // 获取历史消息用于 SSE 上下文
-        const history = queryClient.getQueryData<
-          Array<{ role: string; content: string; attachments?: Attachment[] }>
-        >(MESSAGES_KEY(activeSessionId));
-
+        const history = queryClient.getQueryData<Message[]>(
+          MESSAGES_KEY(activeSessionId),
+        );
         const completionMessages = buildCompletionMessages(history ?? []);
 
-        // 初始化流式消息
         const tempId = `streaming-${Date.now()}`;
         setStreamingMessage({
           id: tempId,
@@ -713,7 +757,6 @@ export const useChat = () => {
         });
         setConnectionStatus("streaming");
 
-        // 启动 SSE
         sseRef.current = fetchChatBySSE(
           activeSessionId,
           completionMessages,
@@ -724,6 +767,11 @@ export const useChat = () => {
             });
           },
           () => {
+            if (abortedRef.current) {
+              setStreamingMessage(null);
+              setConnectionStatus("idle");
+              return;
+            }
             setStreamingMessage((final) => {
               if (!final) return null;
               queryClient.setQueryData(
@@ -735,25 +783,38 @@ export const useChat = () => {
               );
               return null;
             });
+            queryClient.invalidateQueries({ queryKey: SESSIONS_KEY });
             setConnectionStatus("idle");
           },
         );
       } catch (err) {
+        const message = err instanceof Error ? err.message : "发送失败，请重试";
+        setError(message);
         setConnectionStatus("idle");
-        console.error("send message failed", err);
       }
     },
-    [activeSessionId, queryClient, setConnectionStatus, setInputAttachments, setInputText, setStreamingMessage],
+    [
+      activeSessionId,
+      queryClient,
+      setConnectionStatus,
+      setError,
+      setInputAttachments,
+      setInputText,
+      setStreamingMessage,
+    ],
   );
 
   const abort = useCallback(() => {
+    abortedRef.current = true;
     sseRef.current?.close();
     sseRef.current = null;
     setStreamingMessage(null);
     setConnectionStatus("idle");
   }, [setConnectionStatus, setStreamingMessage]);
 
-  return { sendMessage, abort, streamingMessage };
+  const clearError = useCallback(() => setError(null), [setError]);
+
+  return { sendMessage, abort, streamingMessage, error, clearError };
 };
 ```
 
@@ -778,7 +839,7 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 - [ ] **Step 1: 实现组件**
 
 ```tsx
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { Button } from "antd";
 import { CloseOutlined, PlusOutlined } from "@ant-design/icons";
 import type { Attachment } from "@/types/chat";
@@ -787,14 +848,30 @@ interface ImageUploaderProps {
   attachments: Attachment[];
   onChange: (attachments: Attachment[]) => void;
   maxCount?: number;
+  maxSize?: number; // bytes
+  onError?: (message: string) => void;
 }
+
+const MAX_FILE_SIZE = 5 * 1024 * 1024;
 
 export const ImageUploader = ({
   attachments,
   onChange,
   maxCount = 5,
+  maxSize = MAX_FILE_SIZE,
+  onError,
 }: ImageUploaderProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      attachments.forEach((att) => {
+        if (att.url.startsWith("blob:")) {
+          URL.revokeObjectURL(att.url);
+        }
+      });
+    };
+  }, []);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -802,6 +879,13 @@ export const ImageUploader = ({
 
     const remainingSlots = maxCount - attachments.length;
     const selected = files.slice(0, remainingSlots);
+
+    const oversized = selected.filter((f) => f.size > maxSize);
+    if (oversized.length > 0) {
+      onError?.(`单张图片不能超过 ${maxSize / 1024 / 1024}MB`);
+      e.target.value = "";
+      return;
+    }
 
     const newAttachments: Attachment[] = selected.map((file) => ({
       id: `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -883,9 +967,10 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 - [ ] **Step 1: 实现组件**
 
 ```tsx
-import { Button, Input } from "antd";
+import { Button, Input, Alert } from "antd";
 import { SendOutlined } from "@ant-design/icons";
 import { useAtom } from "jotai";
+import { useState } from "react";
 import type { Attachment } from "@/types/chat";
 import { ImageUploader } from "./ImageUploader";
 import {
@@ -896,17 +981,27 @@ import {
 
 interface ChatInputProps {
   onSend: (text: string, attachments: Attachment[]) => void;
+  error?: string | null;
+  onClearError?: () => void;
 }
 
-export const ChatInput = ({ onSend }: ChatInputProps) => {
+export const ChatInput = ({
+  onSend,
+  error,
+  onClearError,
+}: ChatInputProps) => {
   const [text, setText] = useAtom(inputTextAtom);
   const [attachments, setAttachments] = useAtom(inputAttachmentsAtom);
   const [status] = useAtom(connectionStatusAtom);
+  const [imageError, setImageError] = useState<string | null>(null);
 
   const isStreaming = status === "streaming" || status === "connecting";
+  const displayError = error ?? imageError;
 
   const handleSend = () => {
     if (isStreaming) return;
+    onClearError?.();
+    setImageError(null);
     onSend(text, attachments);
   };
 
@@ -917,14 +1012,33 @@ export const ChatInput = ({ onSend }: ChatInputProps) => {
     }
   };
 
+  const handleAttachmentsChange = (next: Attachment[]) => {
+    setImageError(null);
+    setAttachments(next);
+  };
+
   const canSend = !isStreaming && (text.trim().length > 0 || attachments.length > 0);
 
   return (
     <div className="border-t border-[var(--border)] bg-[var(--bg)] p-4">
+      {displayError && (
+        <Alert
+          message={displayError}
+          type="error"
+          showIcon
+          closable
+          onClose={() => {
+            onClearError?.();
+            setImageError(null);
+          }}
+          className="mb-2"
+        />
+      )}
       <ImageUploader
         attachments={attachments}
-        onChange={setAttachments}
+        onChange={handleAttachmentsChange}
         maxCount={5}
+        onError={setImageError}
       />
       <div className="flex gap-2 mt-2">
         <Input.TextArea
@@ -968,17 +1082,32 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 - [ ] **Step 1: 实现组件**
 
 ```tsx
+import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneLight } from "react-syntax-highlighter/dist/esm/styles/prism";
+import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import type { Message } from "@/types/chat";
 
-interface MessageItemProps {
-  message: Message;
-}
+const useDarkMode = () => {
+  const [isDark, setIsDark] = useState(
+    window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false,
+  );
 
-export const MessageItem = ({ message }: MessageItemProps) => {
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const handler = (e: MediaQueryListEvent) => setIsDark(e.matches);
+    mq.addEventListener("change", handler);
+    return () => mq.removeEventListener("change", handler);
+  }, []);
+
+  return isDark;
+};
+
+export const MessageItem = ({ message }: { message: Message }) => {
   const isUser = message.role === "user";
+  const isDark = useDarkMode();
+  const codeStyle = isDark ? oneDark : oneLight;
 
   return (
     <div
@@ -1022,7 +1151,7 @@ export const MessageItem = ({ message }: MessageItemProps) => {
                 const match = /language-(\w+)/.exec(className ?? "");
                 return match ? (
                   <SyntaxHighlighter
-                    style={oneLight}
+                    style={codeStyle}
                     language={match[1]}
                     PreTag="div"
                     {...rest}
@@ -1308,7 +1437,7 @@ export const Chat = () => {
   const { data: messages = [], isLoading: messagesLoading } = useMessages(activeSessionId);
   const createSession = useCreateSession();
   const deleteSession = useDeleteSession();
-  const { sendMessage, abort } = useChat();
+  const { sendMessage, abort, streamingMessage, error, clearError } = useChat();
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
@@ -1381,7 +1510,7 @@ export const Chat = () => {
           streamingMessage={streamingMessage}
           isLoading={messagesLoading}
         />
-        <ChatInput onSend={sendMessage} />
+        <ChatInput onSend={sendMessage} error={error} onClearError={clearError} />
       </div>
     </div>
   );
@@ -1576,6 +1705,7 @@ Expected: 会话列表保留（来自后端）。
 | `DELETE` | `/api/chat/sessions/:id` | 删除会话 |
 | `GET` | `/api/chat/sessions/:id/messages` | 历史消息 |
 | `POST` | `/api/chat/sessions/:id/messages` | 保存用户消息 |
+| `PUT` | `/api/chat/sessions/:id` | 更新会话标题 |
 | `POST` | `/api/upload` | 图片上传 |
 | `POST` | `/deep-seek/chat/completions` | SSE 流式回复，请求体需支持 `sessionId` |
 

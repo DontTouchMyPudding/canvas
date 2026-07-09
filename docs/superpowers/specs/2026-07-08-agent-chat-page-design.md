@@ -81,13 +81,14 @@ interface Message {
 |---|---|---|
 | `GET` | `/api/chat/sessions` | 会话列表，按 `updatedAt` 倒序 |
 | `POST` | `/api/chat/sessions` | 创建新会话，返回空会话 |
+| `PUT` | `/api/chat/sessions/:id` | 更新会话标题（如自动根据首条消息生成） |
 | `GET` | `/api/chat/sessions/:id/messages` | 某会话的历史消息 |
 | `DELETE` | `/api/chat/sessions/:id` | 删除会话 |
 | `POST` | `/api/upload` | 上传图片，返回 `{ url, id }` |
 
 ### 3.3 SSE 接口
 
-复用现有 `/deep-seek/chat/completions`，请求体中增加 `sessionId`：
+复用现有 `/deep-seek/chat/completions`，请求头携带与 REST 相同的 `Authorization: Bearer <token>`，请求体中增加 `sessionId`：
 
 ```ts
 {
