@@ -684,7 +684,6 @@ import {
   fetchChatBySSE,
   sendUserMessage,
   updateSessionTitle,
-  uploadImage,
 } from "@/api/chat";
 import type { Attachment, Message, Session } from "@/types/chat";
 import {
@@ -731,30 +730,10 @@ export const useChat = () => {
       sseFailedRef.current = false;
 
       try {
-        const MAX_SIZE = 5 * 1024 * 1024;
-        const uploadedAttachments = await Promise.all(
-          attachments.map(async (att) => {
-            if (att.url?.startsWith("blob:")) {
-              const response = await fetch(att.url);
-              const blob = await response.blob();
-              if (blob.size > MAX_SIZE) {
-                throw new Error(`图片 ${att.name ?? ""} 超过 5MB 限制`);
-              }
-              const file = new File([blob], att.name ?? "image.png", {
-                type: blob.type,
-              });
-              const data = await uploadImage(file);
-              URL.revokeObjectURL(att.url);
-              return { ...att, url: data.url };
-            }
-            return att;
-          }),
-        );
-
         const userMessage = await sendUserMessage(activeSessionId, {
           role: "user",
           content: text,
-          attachments: uploadedAttachments,
+          attachments,
         });
 
         // 第一条用户消息自动生成会话标题
@@ -894,16 +873,30 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 - [ ] **Step 1: 实现组件**
 
 ```tsx
-import { useEffect, useRef } from "react";
-import { Button } from "antd";
-import { CloseOutlined, PlusOutlined } from "@ant-design/icons";
+import { useEffect, useRef, useState, useCallback } from "react";
+import { Button, Spin } from "antd";
+import {
+  CloseOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+} from "@ant-design/icons";
+import { uploadImage } from "@/api/chat";
 import type { Attachment } from "@/types/chat";
+
+interface UploadFileItem {
+  id: string;
+  file: File;
+  url: string;
+  status: "uploading" | "done" | "error";
+  name?: string;
+}
 
 interface ImageUploaderProps {
   attachments: Attachment[];
   onChange: (attachments: Attachment[]) => void;
+  onUploadingChange?: (isUploading: boolean) => void;
   maxCount?: number;
-  maxSize?: number; // bytes
+  maxSize?: number;
   onError?: (message: string) => void;
 }
 
@@ -912,76 +905,163 @@ const MAX_FILE_SIZE = 5 * 1024 * 1024;
 export const ImageUploader = ({
   attachments,
   onChange,
+  onUploadingChange,
   maxCount = 5,
   maxSize = MAX_FILE_SIZE,
   onError,
 }: ImageUploaderProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
-  const attachmentsRef = useRef(attachments);
-  attachmentsRef.current = attachments;
+  const [files, setFiles] = useState<UploadFileItem[]>(() =>
+    attachments.map((att) => ({
+      id: att.id,
+      file: new File([], att.name ?? "image"),
+      url: att.url,
+      status: "done",
+      name: att.name,
+    })),
+  );
+  const filesRef = useRef(files);
+  filesRef.current = files;
+
+  useEffect(() => {
+    onUploadingChange?.(files.some((f) => f.status === "uploading"));
+  }, [files, onUploadingChange]);
 
   useEffect(() => {
     return () => {
-      attachmentsRef.current.forEach((att) => {
-        if (att.url?.startsWith("blob:")) {
-          URL.revokeObjectURL(att.url);
+      filesRef.current.forEach((f) => {
+        if (f.url?.startsWith("blob:")) {
+          URL.revokeObjectURL(f.url);
         }
       });
     };
   }, []);
 
+  const emitDone = useCallback(
+    (nextFiles: UploadFileItem[]) => {
+      onChange(
+        nextFiles
+          .filter((f) => f.status === "done")
+          .map((f) => ({
+            id: f.id,
+            type: "image" as const,
+            url: f.url,
+            name: f.name,
+          })),
+      );
+    },
+    [onChange],
+  );
+
+  const upload = useCallback(
+    async (fileItem: UploadFileItem) => {
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.id === fileItem.id ? { ...f, status: "uploading" } : f,
+        ),
+      );
+      try {
+        const data = await uploadImage(fileItem.file);
+        setFiles((prev) => {
+          const next = prev.map((f) =>
+            f.id === fileItem.id
+              ? { ...f, status: "done" as const, url: data.url }
+              : f,
+          );
+          emitDone(next);
+          return next;
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : `${fileItem.name} 上传失败`;
+        onError?.(message);
+        setFiles((prev) =>
+          prev.map((f) =>
+            f.id === fileItem.id ? { ...f, status: "error" } : f,
+          ),
+        );
+      }
+    },
+    [emitDone, onError],
+  );
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    if (files.length === 0) return;
+    const selected = Array.from(e.target.files ?? []);
+    if (selected.length === 0) return;
 
-    const remainingSlots = maxCount - attachments.length;
-    const selected = files.slice(0, remainingSlots);
+    const remainingSlots = maxCount - files.length;
+    const picked = selected.slice(0, remainingSlots);
 
-    const oversized = selected.filter((f) => f.size > maxSize);
+    const oversized = picked.filter((f) => f.size > maxSize);
     if (oversized.length > 0) {
       onError?.(`单张图片不能超过 ${maxSize / 1024 / 1024}MB`);
       e.target.value = "";
       return;
     }
 
-    const newAttachments: Attachment[] = selected.map((file) => ({
+    const newFiles: UploadFileItem[] = picked.map((file) => ({
       id: `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      type: "image",
+      file,
       url: URL.createObjectURL(file),
+      status: "uploading",
       name: file.name,
     }));
 
-    onChange([...attachments, ...newAttachments]);
+    setFiles((prev) => [...prev, ...newFiles]);
+    newFiles.forEach((f) => upload(f));
     e.target.value = "";
   };
 
   const handleRemove = (id: string) => {
-    const target = attachments.find((a) => a.id === id);
-    if (target?.url?.startsWith("blob:")) {
-      URL.revokeObjectURL(target.url);
-    }
-    onChange(attachments.filter((a) => a.id !== id));
+    setFiles((prev) => {
+      const target = prev.find((f) => f.id === id);
+      if (target?.url?.startsWith("blob:")) {
+        URL.revokeObjectURL(target.url);
+      }
+      const next = prev.filter((f) => f.id !== id);
+      emitDone(next);
+      return next;
+    });
+  };
+
+  const handleRetry = (id: string) => {
+    const fileItem = files.find((f) => f.id === id);
+    if (fileItem) upload(fileItem);
   };
 
   return (
     <div className="flex flex-wrap gap-2 items-center">
-      {attachments.map((att) => (
-        <div key={att.id} className="relative">
+      {files.map((file) => (
+        <div key={file.id} className="relative">
           <img
-            src={att.url}
-            alt={att.name ?? "attachment"}
+            src={file.url}
+            alt={file.name ?? "attachment"}
             className="w-16 h-16 object-cover rounded border border-[var(--border)]"
           />
+          {file.status === "uploading" && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/30 rounded">
+              <Spin size="small" />
+            </div>
+          )}
+          {file.status === "error" && (
+            <button
+              type="button"
+              onClick={() => handleRetry(file.id)}
+              className="absolute inset-0 flex items-center justify-center bg-red-500/80 rounded text-white text-xs"
+            >
+              <ReloadOutlined />
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => handleRemove(att.id)}
+            onClick={() => handleRemove(file.id)}
             className="absolute -top-2 -right-2 w-5 h-5 flex items-center justify-center bg-white rounded-full shadow text-xs"
           >
             <CloseOutlined />
           </button>
         </div>
       ))}
-      {attachments.length < maxCount && (
+      {files.length < maxCount && (
         <>
           <input
             ref={inputRef}
@@ -1040,23 +1120,26 @@ interface ChatInputProps {
   onSend: (text: string, attachments: Attachment[]) => void;
   error?: string | null;
   onClearError?: () => void;
+  sessionId?: string | null;
 }
 
 export const ChatInput = ({
   onSend,
   error,
   onClearError,
+  sessionId,
 }: ChatInputProps) => {
   const [text, setText] = useAtom(inputTextAtom);
   const [attachments, setAttachments] = useAtom(inputAttachmentsAtom);
   const [status] = useAtom(connectionStatusAtom);
   const [imageError, setImageError] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
 
   const isStreaming = status === "streaming" || status === "connecting";
   const displayError = error ?? imageError;
 
   const handleSend = () => {
-    if (isStreaming) return;
+    if (isStreaming || isUploading) return;
     onClearError?.();
     setImageError(null);
     onSend(text, attachments);
@@ -1074,7 +1157,10 @@ export const ChatInput = ({
     setAttachments(next);
   };
 
-  const canSend = !isStreaming && (text.trim().length > 0 || attachments.length > 0);
+  const canSend =
+    !isStreaming &&
+    !isUploading &&
+    (text.trim().length > 0 || attachments.length > 0);
 
   return (
     <div className="border-t border-[var(--border)] bg-[var(--bg)] p-4">
@@ -1092,8 +1178,10 @@ export const ChatInput = ({
         />
       )}
       <ImageUploader
+        key={sessionId ?? "empty"}
         attachments={attachments}
         onChange={handleAttachmentsChange}
+        onUploadingChange={setIsUploading}
         maxCount={5}
         onError={setImageError}
       />
@@ -1251,7 +1339,7 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 ```tsx
 import { useEffect, useRef } from "react";
-import { Empty, Spin } from "antd";
+import { Alert, Button, Empty, Spin } from "antd";
 import type { Message } from "@/types/chat";
 import { MessageItem } from "./MessageItem";
 
@@ -1259,12 +1347,16 @@ interface MessageListProps {
   messages: Message[];
   streamingMessage: Message | null;
   isLoading: boolean;
+  error?: Error | null;
+  onRetry?: () => void;
 }
 
 export const MessageList = ({
   messages,
   streamingMessage,
   isLoading,
+  error,
+  onRetry,
 }: MessageListProps) => {
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -1280,6 +1372,21 @@ export const MessageList = ({
     return (
       <div className="flex-1 flex items-center justify-center">
         <Spin size="large" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center p-4">
+        <Alert
+          message="加载历史消息失败"
+          description={error.message}
+          type="error"
+          showIcon
+          className="mb-4 max-w-md"
+        />
+        <Button onClick={onRetry}>重试</Button>
       </div>
     );
   }
@@ -1370,14 +1477,16 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 - [ ] **Step 1: 实现组件**
 
 ```tsx
-import { Button, Spin } from "antd";
-import { PlusOutlined, DeleteOutlined } from "@ant-design/icons";
+import { Button, Spin, Alert } from "antd";
+import { PlusOutlined, DeleteOutlined, ReloadOutlined } from "@ant-design/icons";
 import type { Session } from "@/types/chat";
 
 interface ChatSidebarProps {
   sessions: Session[];
   activeSessionId: string | null;
   isLoading: boolean;
+  error?: Error | null;
+  onRetry?: () => void;
   onCreate: () => void;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
@@ -1387,6 +1496,8 @@ export const ChatSidebar = ({
   sessions,
   activeSessionId,
   isLoading,
+  error,
+  onRetry,
   onCreate,
   onSelect,
   onDelete,
@@ -1407,6 +1518,20 @@ export const ChatSidebar = ({
         {isLoading ? (
           <div className="flex justify-center py-4">
             <Spin />
+          </div>
+        ) : error ? (
+          <div className="p-2">
+            <Alert
+              message="加载会话失败"
+              description={error.message}
+              type="error"
+              showIcon
+              action={
+                <Button size="small" icon={<ReloadOutlined />} onClick={onRetry}>
+                  重试
+                </Button>
+              }
+            />
           </div>
         ) : (
           sessions.map((session) => (
@@ -1487,8 +1612,18 @@ export const Chat = () => {
   const [, setInputAttachments] = useAtom(inputAttachmentsAtom);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const { data: sessions = [], isLoading: sessionsLoading } = useSessions();
-  const { data: messages = [], isLoading: messagesLoading } = useMessages(activeSessionId);
+  const {
+    data: sessions = [],
+    isLoading: sessionsLoading,
+    error: sessionsError,
+    refetch: refetchSessions,
+  } = useSessions();
+  const {
+    data: messages = [],
+    isLoading: messagesLoading,
+    error: messagesError,
+    refetch: refetchMessages,
+  } = useMessages(activeSessionId);
   const createSession = useCreateSession();
   const deleteSession = useDeleteSession();
   const { sendMessage, abort, streamingMessage, error, clearError } = useChat();
@@ -1535,6 +1670,8 @@ export const Chat = () => {
           sessions={sessions}
           activeSessionId={activeSessionId}
           isLoading={sessionsLoading}
+          error={sessionsError}
+          onRetry={refetchSessions}
           onCreate={handleCreate}
           onSelect={handleSelect}
           onDelete={handleDelete}
@@ -1552,6 +1689,8 @@ export const Chat = () => {
           sessions={sessions}
           activeSessionId={activeSessionId}
           isLoading={sessionsLoading}
+          error={sessionsError}
+          onRetry={refetchSessions}
           onCreate={handleCreate}
           onSelect={handleSelect}
           onDelete={handleDelete}
@@ -1566,8 +1705,15 @@ export const Chat = () => {
           messages={messages}
           streamingMessage={streamingMessage}
           isLoading={messagesLoading}
+          error={messagesError}
+          onRetry={refetchMessages}
         />
-        <ChatInput onSend={sendMessage} error={error} onClearError={clearError} />
+        <ChatInput
+          onSend={sendMessage}
+          error={error}
+          onClearError={clearError}
+          sessionId={activeSessionId}
+        />
       </div>
     </div>
   );
