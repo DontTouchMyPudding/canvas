@@ -937,6 +937,30 @@ export const ImageUploader = ({
     };
   }, []);
 
+  // 当父级 attachments 变化时同步内部状态（如发送成功后清空）
+  useEffect(() => {
+    setFiles((prev) => {
+      const doneFiles = prev.filter((f) => f.status === "done");
+      const matches =
+        doneFiles.length === attachments.length &&
+        doneFiles.every(
+          (f, i) =>
+            f.id === attachments[i]?.id && f.url === attachments[i]?.url,
+        );
+      if (matches) return prev;
+
+      const nonDone = prev.filter((f) => f.status !== "done");
+      const nextDone: UploadFileItem[] = attachments.map((att) => ({
+        id: att.id,
+        file: new File([], att.name ?? "image"),
+        url: att.url,
+        status: "done",
+        name: att.name,
+      }));
+      return [...nextDone, ...nonDone];
+    });
+  }, [attachments]);
+
   const emitDone = useCallback(
     (nextFiles: UploadFileItem[]) => {
       onChange(
