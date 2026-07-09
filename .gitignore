@@ -9,6 +9,7 @@ lerna-debug.log*
 
 .claude
 .playwright-mcp
+.superpowers
 node_modules
 dist
 dist-ssr

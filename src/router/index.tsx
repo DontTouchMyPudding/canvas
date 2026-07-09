@@ -2,6 +2,7 @@ import { createBrowserRouter } from "react-router-dom";
 import { Layout } from "@/pages/Layout";
 import { Canvas } from "@/pages/Canvas";
 import { Login } from "@/pages/login";
+import { AgentPage } from "@/pages/agent";
 import { App } from "@/app";
 
 const router = createBrowserRouter([
@@ -19,6 +20,10 @@ const router = createBrowserRouter([
       {
         path: "login",
         element: <Login />,
+      },
+      {
+        path: "agent",
+        element: <AgentPage />,
       },
     ],
   },

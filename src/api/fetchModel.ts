@@ -7,7 +7,7 @@ interface MessageBase {
 
 export const fetchModelBySSE = (
   messages: Array<MessageBase>,
-  onMessage: (data: Record<string, any>) => void
+  onMessage: (data: Record<string, unknown>) => void
 ) => {
   return new RobustSSEClient({
     url: "/deep-seek/chat/completions",

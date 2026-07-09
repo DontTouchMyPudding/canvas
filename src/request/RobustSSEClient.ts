@@ -16,7 +16,7 @@ class RobustSSEClient {
   private retryCount: number = 0;
   private opts: SSEOptions;
   private isClosed: boolean = false;
-  private reconnectTimer: number | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private abortController?: AbortController;
 
   constructor(options: SSEOptions) {
