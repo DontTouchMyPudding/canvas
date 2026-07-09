@@ -117,11 +117,25 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 
+// 注意：保留现有的 server.proxy 配置（/api 和 /deep-seek）
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+    },
+  },
+  server: {
+    proxy: {
+      "/api": {
+        target: "https://localhost:8888",
+        changeOrigin: true,
+      },
+      "/deep-seek": {
+        target: "https://api.deepseek.com",
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/deep-seek/, ""),
+      },
     },
   },
   test: {
@@ -343,14 +357,17 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 ---
 
-### Task 4.5: 更新 RobustSSEClient 的 onMessage 类型
+### Task 4.5: 更新 RobustSSEClient 的 onMessage 类型和鉴权事件
 
 **Files:**
-- Modify: `src/request/RobustSSEClient.ts:10`
+- Modify: `src/request/RobustSSEClient.ts`
+- Modify: `src/api/fetchModel.ts:25`
 
-- [ ] **Step 1: 将 onMessage 类型从 `Record<string, string>` 改为 `Record<string, unknown>`**
+- [ ] **Step 1: 将 `RobustSSEClient` 的 `onMessage` 类型从 `Record<string, string>` 改为 `Record<string, unknown>`，并导入事件总线**
 
 ```ts
+import { bus } from "@/shared/eventsBus";
+
 interface SSEOptions {
   url: string;
   method?: string;
@@ -364,11 +381,31 @@ interface SSEOptions {
 }
 ```
 
-- [ ] **Step 2: Commit**
+- [ ] **Step 2: 在 401/403 时触发全局未授权事件**
+
+在 `connect()` 方法中：
+
+```ts
+if (response.status === 403 || response.status === 401) {
+  bus.emit("http:unauthorized", {});
+  this.close();
+  return;
+}
+```
+
+- [ ] **Step 3: 同步更新 `fetchModel.ts` 中的回调签名**
+
+```ts
+onMessage: (line: Record<string, unknown>) => {
+  onMessage?.(line);
+},
+```
+
+- [ ] **Step 4: Commit**
 
 ```bash
-git add src/request/RobustSSEClient.ts
-git commit -m "fix(sse): widen onMessage payload type to Record<string, unknown>
+git add src/request/RobustSSEClient.ts src/api/fetchModel.ts
+git commit -m "fix(sse): widen onMessage payload type and emit auth event
 
 Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 ```
@@ -772,6 +809,7 @@ export const useChat = () => {
           activeSessionId,
           completionMessages,
           (chunk) => {
+            sseFailedRef.current = false;
             setStreamingMessage((prev) => {
               if (!prev) return prev;
               return { ...prev, content: prev.content + chunk };
@@ -1479,13 +1517,16 @@ export const Chat = () => {
   };
 
   const handleDelete = (id: string) => {
-    deleteSession.mutate(id);
-    if (id === activeSessionId) {
-      abort();
-      setActiveSessionId(null);
-      setInputText("");
-      setInputAttachments([]);
-    }
+    deleteSession.mutate(id, {
+      onSuccess: () => {
+        if (id === activeSessionId) {
+          abort();
+          setActiveSessionId(null);
+          setInputText("");
+          setInputAttachments([]);
+        }
+      },
+    });
   };
 
   return (
