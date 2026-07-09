@@ -260,7 +260,7 @@ export const updateSessionTitle = (sessionId: string, title: string) =>
   );
 
 export const deleteSession = (sessionId: string) =>
-  remove(`/chat/sessions/${sessionId}`);
+  remove(`/chat/sessions/${sessionId}`).then((res) => res.data);
 
 export const getMessages = (sessionId: string) =>
   get<Message[]>(`/chat/sessions/${sessionId}/messages`).then((res) => res.data);
@@ -295,6 +295,7 @@ export const fetchChatBySSE = (
   messages: ChatCompletionMessage[],
   onMessage: (chunk: string) => void,
   onDone?: () => void,
+  onError?: (err: unknown) => void,
 ) => {
   const token = localStorage.getItem("token") ?? "tourist";
   return new RobustSSEClient({
@@ -320,6 +321,7 @@ export const fetchChatBySSE = (
     },
     onError: (err) => {
       console.error("SSE error", err);
+      onError?.(err);
     },
     onStatusChange: (status) => {
       if (status === "closed") {
@@ -647,7 +649,7 @@ import {
   updateSessionTitle,
   uploadImage,
 } from "@/api/chat";
-import type { Attachment, Session } from "@/types/chat";
+import type { Attachment, Message, Session } from "@/types/chat";
 import {
   activeSessionIdAtom,
   chatErrorAtom,
@@ -671,6 +673,7 @@ export const useChat = () => {
 
   const sseRef = useRef<ReturnType<typeof fetchChatBySSE> | null>(null);
   const abortedRef = useRef(false);
+  const sseFailedRef = useRef(false);
 
   // 页面卸载时关闭 SSE
   useEffect(() => {
@@ -688,12 +691,13 @@ export const useChat = () => {
       setConnectionStatus("connecting");
       setError(null);
       abortedRef.current = false;
+      sseFailedRef.current = false;
 
       try {
         const MAX_SIZE = 5 * 1024 * 1024;
         const uploadedAttachments = await Promise.all(
           attachments.map(async (att) => {
-            if (att.url.startsWith("blob:")) {
+            if (att.url?.startsWith("blob:")) {
               const response = await fetch(att.url);
               const blob = await response.blob();
               if (blob.size > MAX_SIZE) {
@@ -720,9 +724,16 @@ export const useChat = () => {
         const currentSession = queryClient
           .getQueryData<Session[]>(SESSIONS_KEY)
           ?.find((s) => s.id === activeSessionId);
-        if (currentSession && (!currentSession.title || currentSession.title === "新会话")) {
+        if (
+          currentSession &&
+          (!currentSession.title || currentSession.title === "新会话")
+        ) {
           const title = truncateTitle(text || "图片对话");
-          updateSessionTitle(activeSessionId, title);
+          try {
+            await updateSessionTitle(activeSessionId, title);
+          } catch {
+            // 标题更新失败不应阻塞对话流程
+          }
           queryClient.setQueryData(SESSIONS_KEY, (old: unknown) => {
             const list = Array.isArray(old) ? old : [];
             return list.map((s: Session) =>
@@ -783,8 +794,14 @@ export const useChat = () => {
               );
               return null;
             });
+            if (sseFailedRef.current) {
+              setError("连接中断，回复可能不完整");
+            }
             queryClient.invalidateQueries({ queryKey: SESSIONS_KEY });
             setConnectionStatus("idle");
+          },
+          () => {
+            sseFailedRef.current = true;
           },
         );
       } catch (err) {
@@ -862,11 +879,13 @@ export const ImageUploader = ({
   onError,
 }: ImageUploaderProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
 
   useEffect(() => {
     return () => {
-      attachments.forEach((att) => {
-        if (att.url.startsWith("blob:")) {
+      attachmentsRef.current.forEach((att) => {
+        if (att.url?.startsWith("blob:")) {
           URL.revokeObjectURL(att.url);
         }
       });
@@ -900,7 +919,7 @@ export const ImageUploader = ({
 
   const handleRemove = (id: string) => {
     const target = attachments.find((a) => a.id === id);
-    if (target?.url.startsWith("blob:")) {
+    if (target?.url?.startsWith("blob:")) {
       URL.revokeObjectURL(target.url);
     }
     onChange(attachments.filter((a) => a.id !== id));
@@ -1419,7 +1438,6 @@ import {
   activeSessionIdAtom,
   inputAttachmentsAtom,
   inputTextAtom,
-  streamingMessageAtom,
 } from "./atoms/chatAtoms";
 import { useSessions, useCreateSession, useDeleteSession } from "./hooks/useSessions";
 import { useMessages } from "./hooks/useMessages";
@@ -1428,7 +1446,6 @@ import styles from "./index.module.scss";
 
 export const Chat = () => {
   const [activeSessionId, setActiveSessionId] = useAtom(activeSessionIdAtom);
-  const [streamingMessage] = useAtom(streamingMessageAtom);
   const [, setInputText] = useAtom(inputTextAtom);
   const [, setInputAttachments] = useAtom(inputAttachmentsAtom);
   const [sidebarOpen, setSidebarOpen] = useState(false);
