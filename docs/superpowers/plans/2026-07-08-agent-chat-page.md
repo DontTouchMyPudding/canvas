@@ -1203,8 +1203,7 @@ export const MessageItem = ({ message }: { message: Message }) => {
         ) : (
           <Markdown
             components={{
-              code(props) {
-                const { children, className, ...rest } = props;
+              code({ node, children, className, ...rest }) {
                 const match = /language-(\w+)/.exec(className ?? "");
                 return match ? (
                   <SyntaxHighlighter
