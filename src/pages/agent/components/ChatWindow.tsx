@@ -7,22 +7,17 @@ import type { UploadingFile } from "../stores/agentStore";
 
 interface ChatWindowProps {
   conversationId: string | null;
+  onConversationReady?: (id: string) => void;
 }
 
-export const ChatWindow = ({ conversationId }: ChatWindowProps) => {
-  const {
-    messages,
-    sendMessage,
-    stop,
-    isStreaming,
-    loadMessages,
-  } = useAgentChat(conversationId);
+export const ChatWindow = ({
+  conversationId,
+  onConversationReady,
+}: ChatWindowProps) => {
+  const { messages, sendMessage, stop, isStreaming, isLoadingMessages } =
+    useAgentChat(conversationId, { onConversationReady });
   const bottomRef = useRef<HTMLDivElement>(null);
   const shouldScrollRef = useRef(true);
-
-  useEffect(() => {
-    loadMessages();
-  }, [conversationId, loadMessages]);
 
   useEffect(() => {
     if (shouldScrollRef.current) {
@@ -47,11 +42,12 @@ export const ChatWindow = ({ conversationId }: ChatWindowProps) => {
         <h1 className="text-lg font-medium text-gray-100">AI 助手</h1>
       </div>
 
-      <div
-        className="flex-1 overflow-y-auto px-4 py-6"
-        onScroll={handleScroll}
-      >
-        {messages.length === 0 ? (
+      <div className="flex-1 overflow-y-auto px-4 py-6" onScroll={handleScroll}>
+        {isLoadingMessages ? (
+          <div className="text-center text-gray-500 text-sm py-4">
+            加载消息中…
+          </div>
+        ) : messages.length === 0 ? (
           <EmptyState onSelectExample={(text) => handleSend(text, [])} />
         ) : (
           messages.map((message) => (
@@ -69,11 +65,7 @@ export const ChatWindow = ({ conversationId }: ChatWindowProps) => {
         <div ref={bottomRef} />
       </div>
 
-      <InputArea
-        onSend={handleSend}
-        isStreaming={isStreaming}
-        onStop={stop}
-      />
+      <InputArea onSend={handleSend} isStreaming={isStreaming} onStop={stop} />
     </div>
   );
 };

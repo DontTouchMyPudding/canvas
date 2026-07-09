@@ -1,5 +1,6 @@
 import { useAtom } from "jotai";
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSSEStream } from "@/hooks/useSSEStream";
 import {
   draftAtom,
@@ -8,12 +9,32 @@ import {
   uploadingFilesAtom,
   type UploadingFile,
 } from "../stores/agentStore";
-import { fetchMessages, uploadFile } from "../api/agent";
-import type { Attachment, Message } from "../types/agent";
+import { createConversation, fetchMessages, uploadFile } from "../api/agent";
+import { CONVERSATIONS_QUERY_KEY } from "../hooks/useConversations";
+import type { Attachment, Conversation, Message } from "../types/agent";
 
 const generateId = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-export const useAgentChat = (conversationId: string | null) => {
+const messagesQueryKey = (conversationId: string | null) =>
+  ["agent", "messages", conversationId];
+
+interface ApiResponse<T> {
+  code: number;
+  data: T;
+  msg: string;
+}
+
+interface UseAgentChatOptions {
+  /** 流式回答结束后，通知外层可以导航到对应会话路由 */
+  onConversationReady?: (id: string) => void;
+}
+
+export const useAgentChat = (
+  conversationId: string | null,
+  options: UseAgentChatOptions = {},
+) => {
+  const { onConversationReady } = options;
+  const queryClient = useQueryClient();
   const [messages, setMessages] = useAtom(messagesAtom);
   const [draft, setDraft] = useAtom(draftAtom);
   const [isStreaming, setIsStreaming] = useAtom(isStreamingAtom);
@@ -21,14 +42,27 @@ export const useAgentChat = (conversationId: string | null) => {
   const { start: startStream, stop: stopStream, isStreaming: streamActive } =
     useSSEStream();
 
-  const loadMessages = useCallback(async () => {
-    if (!conversationId) {
-      setMessages([]);
-      return;
-    }
-    const res = await fetchMessages(conversationId);
-    setMessages(res.data);
-  }, [conversationId, setMessages]);
+  // 用于在欢迎页发送多条消息时复用首次创建的会话 ID
+  const createdIdRef = useRef<string | null>(conversationId);
+  useEffect(() => {
+    createdIdRef.current = conversationId;
+  }, [conversationId]);
+
+  const {
+    data: messagesData,
+    isLoading: isLoadingMessages,
+    error: messagesError,
+    refetch: refetchMessages,
+  } = useQuery({
+    queryKey: messagesQueryKey(conversationId),
+    queryFn: () => fetchMessages(conversationId!),
+    enabled: !!conversationId,
+    select: (res) => res.data,
+  });
+
+  useEffect(() => {
+    setMessages(conversationId ? (messagesData ?? []) : []);
+  }, [conversationId, messagesData, setMessages]);
 
   const uploadAttachments = useCallback(
     async (files: UploadingFile[]) => {
@@ -48,7 +82,9 @@ export const useAgentChat = (conversationId: string | null) => {
             size: item.file.size,
           });
           setUploadingFiles((prev) =>
-            prev.map((f) => (f.id === item.id ? { ...f, status: "done", url: res.data.url } : f)),
+            prev.map((f) =>
+              f.id === item.id ? { ...f, status: "done", url: res.data.url } : f,
+            ),
           );
         } catch (err) {
           setUploadingFiles((prev) =>
@@ -67,7 +103,25 @@ export const useAgentChat = (conversationId: string | null) => {
 
   const sendMessage = useCallback(
     async (text: string, files: UploadingFile[] = []) => {
-      if (!conversationId || (!text.trim() && files.length === 0)) return;
+      if (!text.trim() && files.length === 0) return;
+
+      let activeConversationId = conversationId ?? createdIdRef.current;
+
+      // 没有会话时先创建，并立即更新侧边栏缓存
+      if (!activeConversationId) {
+        const title = text.trim().slice(0, 50);
+        const res = await createConversation(title);
+        activeConversationId = res.data.id;
+        createdIdRef.current = activeConversationId;
+
+        queryClient.setQueryData(
+          CONVERSATIONS_QUERY_KEY,
+          (old: ApiResponse<Conversation[]> | undefined) => {
+            if (!old) return { code: 0, data: [res.data], msg: "ok" };
+            return { ...old, data: [res.data, ...old.data] };
+          },
+        );
+      }
 
       const attachments = files.length > 0 ? await uploadAttachments(files) : [];
 
@@ -93,10 +147,17 @@ export const useAgentChat = (conversationId: string | null) => {
 
       setMessages((prev) => [...prev, assistantMessage]);
 
+      const finish = () => {
+        setIsStreaming(false);
+        if (activeConversationId) {
+          onConversationReady?.(activeConversationId);
+        }
+      };
+
       await startStream({
         url: `${location.origin}/api/agent/chat`,
         body: JSON.stringify({
-          conversationId,
+          conversationId: activeConversationId,
           messages: [...messages, userMessage],
         }),
         onMessage: (chunk) => {
@@ -108,12 +169,8 @@ export const useAgentChat = (conversationId: string | null) => {
             ),
           );
         },
-        onError: () => {
-          setIsStreaming(false);
-        },
-        onDone: () => {
-          setIsStreaming(false);
-        },
+        onError: finish,
+        onDone: finish,
       });
     },
     [
@@ -125,6 +182,8 @@ export const useAgentChat = (conversationId: string | null) => {
       setIsStreaming,
       startStream,
       uploadAttachments,
+      onConversationReady,
+      queryClient,
     ],
   );
 
@@ -140,7 +199,9 @@ export const useAgentChat = (conversationId: string | null) => {
     isStreaming: isStreaming || streamActive,
     sendMessage,
     stop,
-    loadMessages,
+    isLoadingMessages,
+    messagesError: messagesError as Error | null,
+    refetchMessages,
     uploadingFiles,
     setUploadingFiles,
   };

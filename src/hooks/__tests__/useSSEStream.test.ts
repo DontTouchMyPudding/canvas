@@ -16,7 +16,7 @@ describe("useSSEStream", () => {
         .fn()
         .mockResolvedValueOnce({
           done: false,
-          value: new TextEncoder().encode('data: {"chunk":"hello"}\n\n'),
+          value: new TextEncoder().encode('data: {"v":"hello"}\n\n'),
         })
         .mockResolvedValueOnce({
           done: false,

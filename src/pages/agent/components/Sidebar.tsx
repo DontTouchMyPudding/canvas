@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   PlusOutlined,
   DeleteOutlined,
@@ -10,19 +11,22 @@ import { useConversations } from "../hooks/useConversations";
 
 interface SidebarProps {
   collapsed: boolean;
+  currentId: string | null;
   onToggle: () => void;
 }
 
-export const Sidebar = ({ collapsed, onToggle }: SidebarProps) => {
-  const {
-    conversations,
-    currentId,
-    create,
-    select,
-    remove,
-    isLoading,
-  } = useConversations();
+export const Sidebar = ({ collapsed, currentId, onToggle }: SidebarProps) => {
+  const navigate = useNavigate();
+  const { conversations, remove, isLoading } = useConversations();
   const [editingId, setEditingId] = useState<string | null>(null);
+
+  const handleNew = () => {
+    navigate("/agent");
+  };
+
+  const handleSelect = (id: string) => {
+    navigate(`/agent/${id}`);
+  };
 
   const handleDelete = (id: string) => {
     Modal.confirm({
@@ -31,7 +35,12 @@ export const Sidebar = ({ collapsed, onToggle }: SidebarProps) => {
       okText: "删除",
       okType: "danger",
       cancelText: "取消",
-      onOk: () => remove(id),
+      onOk: async () => {
+        await remove(id);
+        if (currentId === id) {
+          navigate("/agent");
+        }
+      },
     });
   };
 
@@ -45,7 +54,7 @@ export const Sidebar = ({ collapsed, onToggle }: SidebarProps) => {
           <MenuUnfoldOutlined />
         </button>
         <button
-          onClick={() => create()}
+          onClick={handleNew}
           className="p-2 text-gray-400 hover:text-white"
         >
           <PlusOutlined />
@@ -58,7 +67,7 @@ export const Sidebar = ({ collapsed, onToggle }: SidebarProps) => {
     <div className="w-[260px] h-full bg-[#111827] border-r border-[#374151] flex flex-col">
       <div className="h-14 flex items-center justify-between px-4 border-b border-[#374151]">
         <button
-          onClick={() => create()}
+          onClick={handleNew}
           className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm transition-colors"
         >
           <PlusOutlined /> 新会话
@@ -78,7 +87,7 @@ export const Sidebar = ({ collapsed, onToggle }: SidebarProps) => {
           conversations.map((conversation) => (
             <div
               key={conversation.id}
-              onClick={() => select(conversation.id)}
+              onClick={() => handleSelect(conversation.id)}
               className={`group relative flex items-center justify-between px-3 py-2.5 rounded-lg cursor-pointer mb-1 ${
                 currentId === conversation.id
                   ? "bg-[#1f2937]"

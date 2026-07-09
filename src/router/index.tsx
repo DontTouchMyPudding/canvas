@@ -22,7 +22,7 @@ const router = createBrowserRouter([
         element: <Login />,
       },
       {
-        path: "agent",
+        path: "agent/:conversationId?",
         element: <AgentPage />,
       },
     ],

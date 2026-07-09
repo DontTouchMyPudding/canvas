@@ -67,7 +67,7 @@ export const useSSEStream = () => {
 
           for (const line of lines) {
             if (!line.startsWith("data:")) continue;
-            const data = line.replace(/^data:\s*/, "").trim();
+            const data = line.replace(/^data:\s*/, "");
             if (data === "[DONE]") {
               options.onDone?.();
               stop();
@@ -75,7 +75,7 @@ export const useSSEStream = () => {
             }
             try {
               const parsed = JSON.parse(data);
-              options.onMessage(parsed.chunk ?? "");
+              options.onMessage(parsed.v ?? "");
             } catch {
               options.onMessage(data);
             }

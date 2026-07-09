@@ -3,7 +3,12 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Message } from "../types/agent";
 import { CodeBlock } from "./CodeBlock";
-import { UserOutlined, RobotOutlined, ReloadOutlined, CopyOutlined } from "@ant-design/icons";
+import {
+  UserOutlined,
+  RobotOutlined,
+  ReloadOutlined,
+  CopyOutlined,
+} from "@ant-design/icons";
 
 interface MessageBubbleProps {
   message: Message;
@@ -32,7 +37,9 @@ export const MessageBubble = ({ message, onResend }: MessageBubbleProps) => {
         {isUser ? <UserOutlined /> : <RobotOutlined />}
       </div>
 
-      <div className={`max-w-[75%] ${isUser ? "items-end" : "items-start"} flex flex-col`}>
+      <div
+        className={`max-w-[75%] ${isUser ? "items-end" : "items-start"} flex flex-col`}
+      >
         <div
           className={`relative px-4 py-3 rounded-2xl text-[15px] leading-relaxed ${
             isUser
@@ -43,7 +50,10 @@ export const MessageBubble = ({ message, onResend }: MessageBubbleProps) => {
           {message.attachments && message.attachments.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2">
               {message.attachments.map((att) => (
-                <div key={att.url} className="text-xs bg-black/20 rounded px-2 py-1">
+                <div
+                  key={att.url}
+                  className="text-xs bg-black/20 rounded px-2 py-1"
+                >
                   {att.name}
                 </div>
               ))}
@@ -53,6 +63,25 @@ export const MessageBubble = ({ message, onResend }: MessageBubbleProps) => {
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             components={{
+              h1: ({ children }) => <h1 className="text-xl font-bold mt-4 mb-2">{children}</h1>,
+              h2: ({ children }) => <h2 className="text-lg font-bold mt-4 mb-2">{children}</h2>,
+              h3: ({ children }) => <h3 className="text-base font-bold mt-3 mb-1">{children}</h3>,
+              h4: ({ children }) => <h4 className="text-sm font-bold mt-3 mb-1">{children}</h4>,
+              h5: ({ children }) => <h5 className="text-sm font-semibold mt-2 mb-1">{children}</h5>,
+              h6: ({ children }) => <h6 className="text-xs font-semibold mt-2 mb-1">{children}</h6>,
+              p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
+              ul: ({ children }) => <ul className="list-disc pl-5 mb-3">{children}</ul>,
+              ol: ({ children }) => <ol className="list-decimal pl-5 mb-3">{children}</ol>,
+              li: ({ children }) => <li className="mb-1">{children}</li>,
+              a: ({ href, children }) => (
+                <a href={href} className="text-blue-400 hover:underline" target="_blank" rel="noopener noreferrer">
+                  {children}
+                </a>
+              ),
+              blockquote: ({ children }) => (
+                <blockquote className="border-l-4 border-gray-500 pl-3 italic my-3">{children}</blockquote>
+              ),
+              hr: () => <hr className="border-gray-600 my-4" />,
               code(props) {
                 const { className, children } = props;
                 const match = /language-(\w+)/.exec(className || "");
@@ -61,9 +90,7 @@ export const MessageBubble = ({ message, onResend }: MessageBubbleProps) => {
                   return <CodeBlock code={code} language={match[1]} />;
                 }
                 return (
-                  <code className="bg-black/20 px-1 rounded">
-                    {children}
-                  </code>
+                  <code className="bg-black/20 px-1 rounded">{children}</code>
                 );
               },
             }}

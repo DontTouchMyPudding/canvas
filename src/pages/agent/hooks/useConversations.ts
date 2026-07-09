@@ -1,84 +1,84 @@
-import { atom, useAtom } from "jotai";
-import { useCallback, useEffect, useRef } from "react";
-import {
-  conversationsAtom,
-  currentConversationIdAtom,
-} from "../stores/agentStore";
+import { useAtom } from "jotai";
+import { useCallback, useEffect } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { conversationsAtom } from "../stores/agentStore";
 import {
   createConversation,
   deleteConversation,
   fetchConversations,
 } from "../api/agent";
 
-const isLoadingAtom = atom(false);
-const errorAtom = atom<Error | null>(null);
+import type { Conversation } from "../types/agent";
+
+interface ApiResponse<T> {
+  code: number;
+  data: T;
+  msg: string;
+}
+
+export const CONVERSATIONS_QUERY_KEY = ["agent", "conversations"];
 
 export const useConversations = () => {
+  const queryClient = useQueryClient();
   const [conversations, setConversations] = useAtom(conversationsAtom);
-  const [currentId, setCurrentId] = useAtom(currentConversationIdAtom);
-  const [isLoading, setIsLoading] = useAtom(isLoadingAtom);
-  const [error, setError] = useAtom(errorAtom);
-  const loadedRef = useRef(false);
 
-  const load = useCallback(async () => {
-    if (loadedRef.current) return;
-    loadedRef.current = true;
-    setIsLoading(true);
-    setError(null);
-    try {
-      const res = await fetchConversations();
-      setConversations(res.data);
-      if (res.data.length > 0 && !currentId) {
-        setCurrentId(res.data[0].id);
-      }
-    } catch (err) {
-      setError(err as Error);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [setConversations, setCurrentId, setIsLoading, setError, currentId]);
+  const {
+    data: conversationsData,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: CONVERSATIONS_QUERY_KEY,
+    queryFn: fetchConversations,
+    select: (res) => res.data,
+  });
 
   useEffect(() => {
-    load();
-  }, [load]);
+    setConversations(conversationsData ?? []);
+  }, [conversationsData, setConversations]);
+
+  const createMutation = useMutation({
+    mutationFn: createConversation,
+    onSuccess: (res) => {
+      queryClient.setQueryData(
+        CONVERSATIONS_QUERY_KEY,
+        (old: ApiResponse<Conversation[]> | undefined) => {
+          if (!old) return { code: 0, data: [res.data], msg: "ok" };
+          return { ...old, data: [res.data, ...old.data] };
+        },
+      );
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: deleteConversation,
+    onSuccess: (_, id) => {
+      queryClient.setQueryData(
+        CONVERSATIONS_QUERY_KEY,
+        (old: ApiResponse<Conversation[]> | undefined) => {
+          if (!old) return old;
+          return { ...old, data: old.data.filter((c) => c.id !== id) };
+        },
+      );
+    },
+  });
 
   const create = useCallback(
-    async (title?: string) => {
-      const res = await createConversation(title);
-      const conversation = res.data;
-      setConversations((prev) => [conversation, ...prev]);
-      setCurrentId(conversation.id);
-      return conversation;
-    },
-    [setConversations, setCurrentId],
-  );
-
-  const select = useCallback(
-    (id: string) => {
-      setCurrentId(id);
-    },
-    [setCurrentId],
+    (title?: string) => createMutation.mutateAsync(title),
+    [createMutation],
   );
 
   const remove = useCallback(
-    async (id: string) => {
-      await deleteConversation(id);
-      setConversations((prev) => prev.filter((c) => c.id !== id));
-      if (currentId === id) {
-        setCurrentId(null);
-      }
-    },
-    [setConversations, setCurrentId, currentId],
+    (id: string) => deleteMutation.mutateAsync(id),
+    [deleteMutation],
   );
 
   return {
     conversations,
-    currentId,
     create,
-    select,
     remove,
     isLoading,
-    error,
-    reload: load,
+    error: error as Error | null,
+    reload: refetch,
   };
 };
