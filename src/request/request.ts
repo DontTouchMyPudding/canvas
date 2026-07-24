@@ -1,7 +1,7 @@
 import { bus } from "@/shared/eventsBus";
 import axios, { type AxiosRequestConfig, type AxiosResponse } from "axios";
 
-interface JsonResponse<T> {
+export interface JsonResponse<T> {
   code: number;
   data: T;
   msg: string;

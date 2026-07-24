@@ -1,43 +1,63 @@
+import { useQuery } from "@tanstack/react-query";
+import type { Edge, Node } from "@xyflow/react";
 import { nodeTypes } from "@/components/nodes";
+import { getCanvasDetail } from "@/api/canvas";
 import { useWorkflowActions } from "@/hooks/useWorkflowActions";
 import { Background, Controls, MiniMap, ReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
-const initialNodes = [
-  {
-    id: "n1",
-    type: "image",
-    position: { x: 0, y: 0 },
-    data: { label: "Node 1" },
-  },
-  {
-    id: "n2",
-    type: "image",
-    position: { x: 500, y: 100 },
-    data: { label: "Node 2" },
-  },
-];
-const initialEdges = [{ id: "n1-n2", source: "n1", target: "n2" }];
+interface CanvasRendererProps {
+  nodes: Node[];
+  edges: Edge[];
+}
 
-export const Canvas = () => {
-  const { nodes, edges, onEdgesChange, onNodesChange } = useWorkflowActions({
-    nodes: initialNodes,
-    edges: initialEdges,
+export const CanvasRenderer = ({ nodes, edges }: CanvasRendererProps) => {
+  const {
+    nodes: wnodes,
+    edges: wedges,
+    onEdgesChange,
+    onNodesChange,
+  } = useWorkflowActions({
+    nodes,
+    edges,
   });
 
   return (
+    <ReactFlow
+      nodes={wnodes}
+      edges={wedges}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      nodeTypes={nodeTypes}
+    >
+      <MiniMap bgColor="var(--bg)" />
+      <Controls />
+      <Background />
+    </ReactFlow>
+  );
+};
+
+export const Canvas = () => {
+  const { data: canvasData, isLoading } = useQuery({
+    queryKey: ["canvas", "detail"],
+    queryFn: getCanvasDetail,
+    select: (res) => res.data,
+  });
+
+  if (isLoading) {
+    return (
+      <div className="w-full h-full flex items-center justify-center text-(--text-secondary)">
+        加载画布中...
+      </div>
+    );
+  }
+
+  return (
     <div className="w-full h-full">
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        nodeTypes={nodeTypes}
-      >
-        <MiniMap bgColor="var(--bg)" />
-        <Controls />
-        <Background />
-      </ReactFlow>
+      <CanvasRenderer
+        nodes={canvasData?.nodes ?? []}
+        edges={canvasData?.edges ?? []}
+      />
     </div>
   );
 };
