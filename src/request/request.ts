@@ -27,12 +27,12 @@ instance.interceptors.response.use(
     return response;
   },
   (error) => {
-    const status = error.response.status;
-    if (status >= 500) {
-      bus.emit("http:error", { msg: "服务器开小差了~" });
-    } else if (status === 401) {
+    const status = error.response?.status;
+    if (status === 401) {
       bus.emit("http:error", { msg: "用户凭证过期" });
       localStorage.removeItem("token");
+    } else if (status && status >= 500) {
+      bus.emit("http:error", { msg: "服务器开小差了~" });
     }
     return Promise.reject(error);
   },

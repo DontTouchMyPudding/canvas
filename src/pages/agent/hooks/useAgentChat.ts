@@ -142,6 +142,7 @@ export const useAgentChat = (
         id: generateId(),
         role: "assistant",
         content: "",
+        reasoning: "",
         createdAt: new Date().toISOString(),
       };
 
@@ -160,11 +161,15 @@ export const useAgentChat = (
           conversationId: activeConversationId,
           messages: [...messages, userMessage],
         }),
-        onMessage: (chunk) => {
+        onMessage: (chunk, type) => {
           setMessages((prev) =>
             prev.map((msg) =>
               msg.id === assistantMessage.id
-                ? { ...msg, content: msg.content + chunk }
+                ? {
+                    ...msg,
+                    [type === "reasoning" ? "reasoning" : "content"]:
+                      (msg[type === "reasoning" ? "reasoning" : "content"] || "") + chunk,
+                  }
                 : msg,
             ),
           );

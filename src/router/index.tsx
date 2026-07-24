@@ -4,6 +4,7 @@ import { Canvas } from "@/pages/Canvas";
 import { Login } from "@/pages/login";
 import { AgentPage } from "@/pages/agent";
 import { App } from "@/app";
+import { UploadPage } from "@/pages/upload";
 
 const router = createBrowserRouter([
   {
@@ -24,6 +25,10 @@ const router = createBrowserRouter([
       {
         path: "agent/:conversationId?",
         element: <AgentPage />,
+      },
+      {
+        path: "uploads",
+        element: <UploadPage />,
       },
     ],
   },

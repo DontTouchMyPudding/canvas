@@ -8,6 +8,8 @@ import {
   RobotOutlined,
   ReloadOutlined,
   CopyOutlined,
+  DownOutlined,
+  RightOutlined,
 } from "@ant-design/icons";
 
 interface MessageBubbleProps {
@@ -18,12 +20,15 @@ interface MessageBubbleProps {
 export const MessageBubble = ({ message, onResend }: MessageBubbleProps) => {
   const isUser = message.role === "user";
   const [copied, setCopied] = useState(false);
+  const [reasoningExpanded, setReasoningExpanded] = useState(true);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(message.content);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+
+  const hasReasoning = !isUser && !!message.reasoning?.trim();
 
   return (
     <div
@@ -57,6 +62,23 @@ export const MessageBubble = ({ message, onResend }: MessageBubbleProps) => {
                   {att.name}
                 </div>
               ))}
+            </div>
+          )}
+
+          {hasReasoning && (
+            <div className="mb-3">
+              <button
+                onClick={() => setReasoningExpanded((v) => !v)}
+                className="flex items-center gap-1 text-xs text-gray-400 hover:text-gray-300 mb-2"
+              >
+                {reasoningExpanded ? <DownOutlined /> : <RightOutlined />}
+                思考过程
+              </button>
+              {reasoningExpanded && (
+                <div className="text-sm text-gray-400 bg-gray-800/60 rounded-lg p-3 whitespace-pre-wrap">
+                  {message.reasoning}
+                </div>
+              )}
             </div>
           )}
 

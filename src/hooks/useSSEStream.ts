@@ -2,11 +2,13 @@ import { useCallback, useRef, useState } from "react";
 
 type ConnectionStatus = "idle" | "connecting" | "connected" | "closed";
 
+export type SSEMessageType = "content" | "reasoning";
+
 export interface SSEStreamOptions {
   url: string;
   body: string;
   headers?: Record<string, string>;
-  onMessage: (chunk: string) => void;
+  onMessage: (chunk: string, type: SSEMessageType) => void;
   onError?: (error: Error) => void;
   onDone?: () => void;
 }
@@ -74,10 +76,11 @@ export const useSSEStream = () => {
               return;
             }
             try {
-              const parsed = JSON.parse(data);
-              options.onMessage(parsed.v ?? "");
+              const parsed = JSON.parse(data) as { v?: string; t?: string };
+              const type: SSEMessageType = parsed.t === "reasoning" ? "reasoning" : "content";
+              options.onMessage(parsed.v ?? "", type);
             } catch {
-              options.onMessage(data);
+              options.onMessage(data, "content");
             }
           }
         }
